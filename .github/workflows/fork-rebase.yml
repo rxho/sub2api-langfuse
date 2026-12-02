@@ -88,9 +88,16 @@ jobs:
         if: steps.check.outputs.skip != 'true'
         run: |
           set +e
+          # 第三个参数必须是分支名而不是 HEAD！
+          # `git rebase --onto A B HEAD` 中 HEAD 是 commit-ish 而非分支名，
+          # git 会以 detached HEAD 模式 rebase：新 commit 落在 detached HEAD 上，
+          # refs/heads/langfuse-patch 纹丝不动，后续 force-push 变成
+          # "Everything up-to-date" 的静默空转（事故：v0.2.23~27 的"自动 rebase"
+          # 全是空转，release 全部切在未 rebase 的旧分支上）。
+          # 传分支名则 rebase 直接更新分支 ref。
           git rebase --onto "${{ steps.latest.outputs.ref }}" \
             "$(git merge-base HEAD upstream/${BASE_BRANCH} 2>/dev/null || echo HEAD~20)" \
-            HEAD
+            "${{ env.PATCH_BRANCH }}"
           STATUS=$?
           set -e
           if [ $STATUS -ne 0 ]; then
