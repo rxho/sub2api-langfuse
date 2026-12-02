@@ -17,6 +17,7 @@ on:
 permissions:
   contents: write # 强推分支需要
   issues: write   # 开冲突 issue 需要
+  actions: write  # workflow_dispatch 触发 fork-release 需要用 GITHUB_TOKEN 调 API
 
 env:
   UPSTREAM: "Wei-Shaw/sub2api"
@@ -150,9 +151,11 @@ jobs:
             });
 
       - name: Force-push rebased branch
+        id: push
         if: steps.rebase.outputs.rebase_failed != 'true' && steps.check.outputs.skip != 'true'
         run: |
           git push --force-with-lease origin ${{ env.PATCH_BRANCH }}
+          echo "pushed=true" >> "$GITHUB_OUTPUT"
           echo "Pushed rebased langfuse-patch onto ${{ steps.latest.outputs.tag }}"
 
       # 在 fork 上打与上游相同的 tag 并发 GitHub Release。这样 dashboard
@@ -166,6 +169,7 @@ jobs:
       # 后触发的 workflow_dispatch），只要 fork 上还没有该 tag 的 release，
       # 本步骤仍会补发一次；`gh release view` 检查保证幂等。
       - name: Tag and release on fork
+        id: release
         if: steps.latest.outputs.skip != 'true' && steps.rebase.outputs.rebase_failed != 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -176,6 +180,7 @@ jobs:
           # 1. fork 上该 tag 的 release 已存在则跳过（避免重复发）
           if gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
             echo "Release ${TAG} already exists on fork, skipping"
+            echo "release_created=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
@@ -210,4 +215,26 @@ jobs:
             --title "Sub2API ${TAG#v}-langfuse" \
             --notes-file "$NOTES_FILE" \
             --latest
+          echo "release_created=true" >> "$GITHUB_OUTPUT"
           echo "Created release ${TAG} on fork"
+
+      # 显式触发 fork-release 出镜像。
+      #
+      # 为什么不能依赖 fork-release 的 on:push 触发：本 workflow 强推分支用的是
+      # 内置 GITHUB_TOKEN，而 GitHub 的防递归规则规定 GITHUB_TOKEN 产生的
+      # push 事件不会触发其他 workflow（workflow_dispatch / repository_dispatch
+      # 是仅有的两个豁免）。因此自动 rebase 成功的日子只会发 release、不会出
+      # 镜像 —— 事故：v0.2.23~v0.2.27 五个 release 全部没有对应镜像，
+      # GHCR :latest 一直停在 v0.2.22。
+      #
+      # 触发条件：本分支代码变了（rebase 后强推）或本次实际补发了 release
+      # （镜像可能缺失）。纯 no-op 的每日运行不触发，避免无意义的重复构建。
+      - name: Trigger fork-release image build
+        if: steps.push.outputs.pushed == 'true' || steps.release.outputs.release_created == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh workflow run fork-release.yml \
+            --repo "${GITHUB_REPOSITORY}" \
+            --ref "${{ env.PATCH_BRANCH }}"
+          echo "Dispatched fork-release to build image"
