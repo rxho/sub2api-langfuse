@@ -18,10 +18,9 @@ permissions:
   contents: write # 强推分支需要
   issues: write   # 开冲突 issue 需要
   actions: write  # workflow_dispatch 触发 fork-release 需要用 GITHUB_TOKEN 调 API
-  workflows: write # 上游若改动 .github/workflows/*（如 cla.yml），rebase 后强推
-                   # 分支会包含 workflow 文件变更；无此权限会被远端拒绝：
-                   # "refusing to allow a GitHub App to create or update workflow
-                   #  `.github/workflows/cla.yml` without `workflows` permission"
+  # 注意：permissions 语法不支持 `workflows` 键（写了会导致整个 workflow
+  # 解析失败、所有触发器失效）。因此上游的 .github/workflows/* 变更不能
+  # 随 rebase 推上 fork 分支——见 rebase 步骤末尾的还原逻辑。
 
 env:
   UPSTREAM: "Wei-Shaw/sub2api"
@@ -99,6 +98,7 @@ jobs:
           # "Everything up-to-date" 的静默空转（事故：v0.2.23~27 的"自动 rebase"
           # 全是空转，release 全部切在未 rebase 的旧分支上）。
           # 传分支名则 rebase 直接更新分支 ref。
+          PRE_SHA=$(git rev-parse "${PATCH_BRANCH}")
           git rebase --onto "${{ steps.latest.outputs.ref }}" \
             "$(git merge-base HEAD upstream/${BASE_BRANCH} 2>/dev/null || echo HEAD~20)" \
             "${{ env.PATCH_BRANCH }}"
@@ -109,6 +109,15 @@ jobs:
             echo "::warning::Rebase conflict detected"
             git rebase --abort || true
             exit 0
+          fi
+          # 丢弃上游对 .github/workflows/* 的变更：GITHUB_TOKEN 无 workflows
+          # 权限（且 permissions 语法不支持该键），推 workflow 文件变更会被
+          # 远端拒绝（事故 v0.2.28：上游改了 cla.yml，2026-12-07~09 连续
+          # 三天 force-push 失败）。还原为 rebase 前的 fork 自己的版本。
+          if ! git diff --quiet "$PRE_SHA" HEAD -- .github/workflows; then
+            git checkout "$PRE_SHA" -- .github/workflows
+            git commit --amend --no-edit >/dev/null
+            echo "Reverted upstream .github/workflows changes; fork keeps its own."
           fi
           echo "rebase_failed=false" >> "$GITHUB_OUTPUT"
 
