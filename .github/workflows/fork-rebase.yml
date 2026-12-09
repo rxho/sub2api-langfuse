@@ -18,6 +18,10 @@ permissions:
   contents: write # 强推分支需要
   issues: write   # 开冲突 issue 需要
   actions: write  # workflow_dispatch 触发 fork-release 需要用 GITHUB_TOKEN 调 API
+  workflows: write # 上游若改动 .github/workflows/*（如 cla.yml），rebase 后强推
+                   # 分支会包含 workflow 文件变更；无此权限会被远端拒绝：
+                   # "refusing to allow a GitHub App to create or update workflow
+                   #  `.github/workflows/cla.yml` without `workflows` permission"
 
 env:
   UPSTREAM: "Wei-Shaw/sub2api"
